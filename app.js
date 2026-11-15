@@ -738,8 +738,10 @@ function drawHero() {
 // ===== РЕЗЕРВНАЯ КОПИЯ И ОФЛАЙН =====
 document.addEventListener("click", e => {
   if (e.target.id !== "bkSave") return;
-  const blob = new Blob([JSON.stringify({app: "trilha-b3", v: 1, S, J})], {type: "application/json"});
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "trilha-b3-" + today() + ".json"; a.click();
+  const json = JSON.stringify({app: "trilha-b3", v: 1, S, J}), name = "trilha-b3-" + today() + ".json";
+  if (window.AndroidBridge) { const where = AndroidBridge.save(name, json); $("#bkMsg").textContent = where ? "Сохранено: " + where : "Не получилось сохранить файл."; return; }
+  const blob = new Blob([json], {type: "application/json"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 });
 document.addEventListener("change", e => {

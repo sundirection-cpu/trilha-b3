@@ -17,3 +17,7 @@
 ## Запуск
 `./start.sh` откроет http://localhost:8767. Без сборки и зависимостей; работает офлайн (PWA).
 После изменения файлов поднимайте `VERSION` в `sw.js`.
+
+## Android (APK)
+Готовый файл — в разделе [Releases](https://github.com/sundirection-cpu/trilha-b3/releases/latest): `Trilha-B3.apk`. Приложение работает офлайн, данные хранятся на телефоне, резервная копия сохраняется в «Загрузки».
+Сборка: `android/build-apk.sh` (без Gradle; JDK и Android SDK в `~/.local/share/android-build`, там же ключ подписи — им подписываются обновления).
