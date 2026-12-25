@@ -1,3 +1,5 @@
 android/build/
 *.apk
 *.idsig
+CLAUDE.md
+PRODUCT.md

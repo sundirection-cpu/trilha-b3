@@ -1,0 +1,49 @@
+// Проверка расчётов и содержания: node tests.js
+const E = require("./engine.js"), fs = require("fs"), assert = require("assert");
+const {LESSONS, WEEKS, PHASES, GLOSSARY} = new Function(fs.readFileSync(__dirname + "/lessons.js", "utf8") + fs.readFileSync(__dirname + "/plan.js", "utf8") + ";return {LESSONS, WEEKS, PHASES, GLOSSARY}")();
+let n = 0; const t = (name, f) => { try { f(); n++; } catch (e) { console.error("НЕ ПРОШЁЛ: " + name + "\n  " + e.message); process.exitCode = 1; } };
+const near = (a, b, d = .011) => assert(Math.abs(a - b) <= d, a + " вместо " + b);
+// график из 60 одинаковых дней, дальше свои дни
+const flat = (...days) => [...Array.from({length: 60}, () => ({o: 100, h: 101, l: 99, c: 100, v: 1})), ...days.map(([o, h, l, c]) => ({o, h, l, c, v: 1}))];
+const go = (opt, ...days) => { const b = flat(...days, ...Array(30).fill([100, 100.5, 99.5, 100])), tr = E.order(b, 59, {stop: "swing", tgt: 2, mode: "plain", ord: "market", ...opt}); let i = 60; while (["wait", "open"].includes(tr.st) && i < b.length) E.day(b, i++, tr); return tr; };
+// вход 101,01, стоп 98,80, риск около 2,26, цель 2R около 105,6
+
+t("уроки: 52 штуки, ответы на месте", () => { assert.equal(LESSONS.length, 52); LESSONS.forEach(l => { assert.equal(l.q.length, 3); l.q.forEach(q => { assert(q[1][q[2]], l.id); assert.equal(new Set(q[1]).size, q[1].length, l.id); }); }); });
+t("словарь ссылается на настоящие уроки", () => { const ids = new Set(LESSONS.map(l => l.id)); GLOSSARY.forEach(g => assert(ids.has(g[2]), g[0])); assert.equal(new Set(GLOSSARY.map(g => g[0])).size, GLOSSARY.length); });
+t("недели и этапы", () => { for (let w = 1; w <= 26; w++) { assert(WEEKS[w].practice.length); assert(PHASES.some(p => w >= p.w[0] && w <= p.w[1])); } });
+t("один seed, один график", () => assert.deepEqual(E.chart(7), E.chart(7)));
+t("свечи без ошибок", () => { for (let s = 1; s < 200; s++) E.chart(s).bars.forEach(b => assert(b.l > 0 && b.l <= Math.min(b.o, b.c) && b.h >= Math.max(b.o, b.c))); });
+t("рост и падение поровну", () => { let up = 0, N = 3000; for (let s = 1; s <= N; s++) { const b = E.chart(s).bars; if (b[b.length - 1].c > b[0].c) up++; } assert(up / N > .42 && up / N < .55, "вверх " + up / N); });
+t("ордер не исполнился", () => assert.equal(go({}, [100, 100.9, 99, 100]).st, "none"));
+t("гэп сильно выше входа: пропуск", () => assert.equal(go({}, [104, 105, 103, 104]).st, "none"));
+t("вход по стоп-покупке и цель 2R", () => { const x = go({}, [100, 102, 99.5, 101.5], [102, 107, 101, 106]); assert.equal(x.why, "Цель достигнута."); near(x.r, 2, .06); assert(x.r < 2); });
+t("обычный стоп хуже −1R из-за издержек", () => { const x = go({}, [100, 102, 99.5, 101.5], [101, 101.5, 98, 98.5]); assert(x.r < -1 && x.r > -1.1, x.r); });
+t("стоп и цель в один день: считаем стоп", () => { const x = go({}, [100, 102, 99.5, 101.5], [101, 108, 98, 100]); assert(/Порядок не виден/.test(x.why)); assert(x.r < 0); });
+t("открытие выше цели важнее стопа внутри дня", () => { const x = go({}, [100, 102, 99.5, 101.5], [108, 109, 98, 100]); assert(/по открытию/.test(x.why)); assert(x.r > 2.5); });
+t("гэп ниже стопа: рыночный стоп", () => { const x = go({}, [100, 102, 99.5, 101.5], [92, 93, 90, 91]); assert(/Гэп ниже стопа/.test(x.why)); assert(x.r < -3.5); });
+t("гэп ниже лимита: стоп-лимит висит, потом исполняется", () => { const x = go({ord: "limit"}, [100, 102, 99.5, 101.5], [92, 93, 90, 91], [93, 95, 92, 94], [97, 98, 96, 97.5]); assert(/вернулась к лимиту/.test(x.why), x.why); assert.equal(x.held, 4); });
+t("10 дней без +1R: выход", () => { const x = go({}, [100, 101.5, 99.5, 101]); assert(/10 дней/.test(x.why)); assert.equal(x.held, 11); });
+t("половина на 2R, остаток в ноль", () => { const x = go({mode: "half"}, [100, 102, 99.5, 101.5], [102, 107, 101.8, 106], [106, 106, 100, 100.5]); near(x.r, 1, .06); });
+t("ручной выход помечен", () => { const b = flat([100, 102, 99.5, 101.5], [101, 102, 100, 101]), x = E.order(b, 59, {stop: "swing", tgt: 2, mode: "plain", ord: "market"}); E.day(b, 60, x); E.quit(b, 60, x); assert(x.hand && x.st === "done"); });
+t("размер позиции: пример урока 37", () => { const x = E.size({cap: 20000, risk: 1, ent: 33, stop: 32.2, fee: 0, slip: 0, gap: 5}); assert.equal(x.q, 250); near(x.loss, 200); near(x.gapLoss, 250 * (33 - 32.2 * .95)); });
+t("размер ноль и ошибки ввода", () => { const x = E.size({cap: 100, risk: 1, ent: 33, stop: 30}); assert.equal(x.q, 0); const y = E.size({cap: x.need * 1.01, risk: 1, ent: 33, stop: 30}); assert(y.q >= 1); assert(E.size({cap: NaN, risk: 1, ent: 3, stop: 2}).err); assert(E.size({cap: 100, risk: 1, ent: 3, stop: 3}).err); assert(E.size({cap: 1e4, risk: 101, ent: 3, stop: 2}).err); });
+t("цель в деньгах", () => { near(E.goal({want: 1000, n: 10, e: .2, risk: 1}).cap, 50000); assert(E.goal({want: 1000, n: 10, e: 0, risk: 1}).none); });
+t("статистика", () => { const s = E.stats([{r: 2, m: 200}, {r: -1, m: -100}, {r: -1, m: -100}, {r: 1}]); near(s.mean, .25); near(s.pf, 1.5); near(s.pfm, 1); assert.equal(s.dd, 2); assert.equal(s.worst, 2); assert.equal(E.stats([{r: 1}]).pf, null); });
+t("результат сделки с комиссией", () => { const x = E.result({ent: 10, st: 9, ex: 12, qty: 100, fee: 10}); near(x.m, 190); near(x.r, 1.9); });
+t("копия: чужое и мусор не проходят", () => {
+  assert(E.readBackup("{").err); assert(E.readBackup('{"app":"x"}').err); assert(E.readBackup('{"app":"trilha-b3","v":9,"S":{}}').err);
+  const s = E.cleanS({start: "<b>", done: {l01: "2026-01-02", l02: "<img>", evil: "2026-01-02"}, cards: {ON: {b: 99, due: "2026-01-01"}}, capital: -5, chat: "x"}, {capital: 10000, risk: 1});
+  assert.deepEqual(s.done, {l01: "2026-01-02"}); assert.equal(s.start, null); assert.equal(s.cards.ON.b, 6); assert.equal(s.capital, 10000);
+  const j = E.cleanJ({items: [{ts: 1, date: "<x>"}, {ts: 1, date: "2026-01-01", text: "a"}, {ts: 1, date: "2026-01-01", type: "trade", ent: 1, st: "2"}]}); assert.equal(j.items.length, 1);
+});
+t("сетапы встречаются", () => { let k = 0, d = 0; for (let s = 1; s <= 400; s++) { const c = E.chart(s); for (let i = c.start; i < 400; i++) { d++; if (E.check(c.bars, i).ok) k++; } } console.log("сетап урока 44: 1 на " + Math.round(d / k) + " дней"); assert(k > 100); });
+t("ступени: примеры мини-уроков совпадают с ответом", () => { const src = fs.readFileSync(__dirname + "/app.js", "utf8"), ex = [...src.matchAll(/\[(\d{6,}), (\d+), "(\w+)"\]/g)]; assert.equal(ex.length, 17); ex.forEach(([, seed, i, key]) => { const n = [1, 2, 3, 4, 5].find(k => E.STEP_KEYS[k].includes(key)); assert.equal(E.stepTruth(n, E.chart(+seed).bars, +i), key, seed); }); });
+t("ступени: вопросы находятся, ответы всех видов", () => { const r = E.rng(3); for (const n of [1, 2, 3, 4, 5]) { const seen = new Set(); for (let k = 0; k < 60; k++) { const q = E.stepQ(n, r); assert(q && E.STEP_KEYS[n].includes(q.a)); assert.equal(E.stepTruth(n, E.chart(q.seed).bars, q.i), q.a); seen.add(q.a); } assert.equal(seen.size, E.STEP_KEYS[n].length); } });
+t("ступени: копия хранит прогресс и не пускает мусор", () => { const s = E.cleanS({steps: {1: {seen: 1, log: "1101x<b>", pass: "2026-12-24"}, evil: {seen: 1}}, huntFree: "yes"}, {}); assert.deepEqual(s.steps, {1: {seen: 1, log: "1101", pass: "2026-12-24"}}); assert.equal(s.huntFree, 1); });
+t("повторы: копия хранит сроки ступеней и уроков", () => { const s = E.cleanS({steps: {2: {seen: 1, log: "1", pass: "2026-12-24", due: "2026-12-26", rev: 9, rv: "10x"}, 3: {seen: 1, log: "", pass: null, due: "<b>"}}, lq: {l01: {b: 7, due: "2026-12-26"}, l02: {b: 1, due: "x"}, evil: {b: 1, due: "2026-12-26"}}}, {}); assert.deepEqual(s.steps[2], {seen: 1, log: "1", pass: "2026-12-24", due: "2026-12-26", rev: 3, rv: "10"}); assert.deepEqual(s.steps[3], {seen: 1, log: "", pass: null}); assert.deepEqual(s.lq, {l01: {b: 3, due: "2026-12-26"}}); });
+t("ступень 4: ответ не спорит с правилом урока 44", () => { const r = E.rng(8); for (let k = 0; k < 200; k++) { const q = E.stepQ(4, r), b = E.chart(q.seed).bars, tr = E.check(b, q.i).trig; if (q.a === "none") assert.equal(tr, ""); else assert(tr, q.seed + " " + q.a); if (q.a === "engulf") assert.equal(tr, "бычье поглощение"); if (q.a === "above") assert.equal(tr, "закрытие выше максимума вчерашнего дня"); if (q.a === "hammer") assert.equal(tr, "молот"); } });
+t("ступень 5: план и место до цели совпадают с проверкой сетапа", () => { const r = E.rng(9); for (let k = 0; k < 200; k++) { const q = E.stepQ(5, r), b = E.chart(q.seed).bars, p = E.stepPlan(b, q.i), c = E.check(b, q.i); near(p.room, c.room); const pl = E.plan(b, q.i, "swing"); assert.equal(p.entry, pl.entry); assert.equal(p.stop, pl.stop); assert.equal(c.rules.find(x => x.id === "room").ok, q.a === "room"); assert(q.a === "over" ? p.target < p.entry : p.target > p.entry); } });
+t("урок шагами: метки вопросов разбираются, ответы на месте", () => { let k = 0; LESSONS.forEach(l => { const ms = l.body.split("\n").map(x => x.trim()).filter(x => x.startsWith("?? ")); if (!ms.length) return; k++; const base = new Set(); ms.forEach(m => { const v = m.slice(3); if (/^\d+$/.test(v)) { assert(l.q[+v], l.id); base.add(+v); } else { const q = JSON.parse(v); assert.equal(q.length, 4, l.id); assert(q[1][q[2]], l.id); assert.equal(new Set(q[1]).size, q[1].length, l.id); } }); assert.equal(base.size, 3, l.id + ": три главных вопроса по одному разу"); assert(!/^\?\? /m.test(l.body.split("\n").filter(x => !x.trim().startsWith("?? ")).join("\n"))); }); assert(k >= 1); });
+t("босс: копия хранит победы и не пускает мусор", () => { const s = E.cleanS({boss: {1: "2026-12-24", 7: "2026-12-24", 2: "<b>"}}, {}); assert.deepEqual(s.boss, {1: "2026-12-24"}); });
+t("босс: в каждом этапе хватает вопросов", () => { PHASES.forEach(p => assert(LESSONS.filter(l => l.w >= p.w[0] && l.w <= p.w[1]).length * 3 >= 12, "этап " + p.n)); });
+if (!process.exitCode) console.log("Прошли все проверки: " + n);

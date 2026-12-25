@@ -5,7 +5,7 @@ set -e
 T=~/.local/share/android-build; BT=$T/sdk/build-tools/34.0.0; AJ=$T/sdk/platforms/android-34/android.jar
 export JAVA_HOME=$T/jdk PATH=$T/jdk/bin:$PATH
 cd "$(dirname "$0")"; B=build; rm -rf $B; mkdir -p $B/assets $B/gen $B/classes
-cp ../index.html ../style.css ../lessons.js ../plan.js ../app.js ../icon.svg $B/assets/; cp -r ../fonts $B/assets/
+cp ../index.html ../style.css ../lessons.js ../plan.js ../engine.js ../app.js ../icon.svg $B/assets/; cp -r ../fonts $B/assets/
 if [ ! -f $T/trilha-b3.keystore ]; then
   head -c 24 /dev/urandom | base64 | tr -d '/+=' > $T/trilha-b3.keystore.pass
   keytool -genkeypair -keystore $T/trilha-b3.keystore -alias trilha -keyalg RSA -keysize 2048 -validity 10000 \
